@@ -83,8 +83,10 @@ impl<T: Clone, const SIZE: usize> Array<T, SIZE> {
 
     /// Gets an initialized slice of memory from the stack
     pub fn get_mut_slice(&mut self) -> &mut [T] {
-        let slice = unsafe { self.inner.get_unchecked_mut(0..self.capacity) };
-        unsafe { slice.assume_init_mut() }
+        unsafe {
+            let slice = self.inner.get_unchecked_mut(0..self.capacity);
+            slice.assume_init_mut()
+        }
     }
 
     /// Invariant: Developer must guarantee that the buffer will not overflow its bounds.
@@ -101,11 +103,7 @@ impl<T: Clone, const SIZE: usize> Array<T, SIZE> {
             Err(Error::Overflow)?;
         }
 
-        unsafe {
-            *self.inner.get_unchecked_mut(self.capacity) = MaybeUninit::new(value);
-        }
-
-        self.capacity += 1;
+        unsafe { self.push_unchecked(value) }
         Ok(())
     }
 
@@ -114,20 +112,7 @@ impl<T: Clone, const SIZE: usize> Array<T, SIZE> {
             Err(Error::Underflow)?
         }
 
-        let mut res: MaybeUninit<T> = MaybeUninit::uninit();
-        // SAFETY:
-        // - inner fields are not pub
-        // - memory is initialized (see: check above)
-        unsafe {
-            core::mem::swap(self.inner.get_unchecked_mut(self.capacity - 1), &mut res);
-        }
-
-        self.capacity -= 1;
-
-        // SAFETY:
-        // - res is initialized because the value contained in the stack
-        // originally is now inhabitting the previously uninitialized memory from swap
-        Ok(unsafe { res.assume_init() })
+        Ok(unsafe { self.pop_unchecked() })
     }
 
     pub unsafe fn pop_unchecked(&mut self) -> T {
