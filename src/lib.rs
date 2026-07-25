@@ -1,18 +1,9 @@
-use std::{
+#![no_std]
+use core::{
+    fmt::{Display, Formatter},
     mem::MaybeUninit,
     ops::{Deref, DerefMut, Index, IndexMut},
 };
-use thiserror::Error;
-
-#[derive(Debug, Error)]
-pub enum Error {
-    #[error("Error: Overflow")]
-    Overflow,
-    #[error("Error: Underflow")]
-    Underflow,
-    #[error("Error: All members of the array must be initialized.")]
-    NotInitialized,
-}
 
 #[derive(Debug, Clone, Copy)]
 /// interesting note: https://users.rust-lang.org/t/unnecessary-performance-penalty-for-mem-maybeuninit/84063
@@ -75,13 +66,13 @@ impl<T: Copy + Clone, const SIZE: usize> Array<T, SIZE> {
     }
 
     /// Gets an initialized slice of memory from the stack
-    pub fn get_slice_init(&self) -> &[T] {
+    pub fn get_slice(&self) -> &[T] {
         let slice = unsafe { self.inner.get_unchecked(0..self.capacity) };
         unsafe { slice.assume_init_ref() }
     }
 
     /// Gets an initialized slice of memory from the stack
-    pub fn get_mut_slice_init(&mut self) -> &mut [T] {
+    pub fn get_mut_slice(&mut self) -> &mut [T] {
         let slice = unsafe { self.inner.get_unchecked_mut(0..self.capacity) };
         unsafe { slice.assume_init_mut() }
     }
@@ -118,7 +109,7 @@ impl<T: Copy + Clone, const SIZE: usize> Array<T, SIZE> {
         // - inner fields are not pub
         // - memory is initialized (see: check above)
         unsafe {
-            std::mem::swap(self.inner.get_unchecked_mut(self.capacity - 1), &mut res);
+            core::mem::swap(self.inner.get_unchecked_mut(self.capacity - 1), &mut res);
         }
 
         self.capacity -= 1;
@@ -135,7 +126,7 @@ impl<T: Copy + Clone, const SIZE: usize> Array<T, SIZE> {
         // - inner fields are not pub
         // - memory is initialized (see: check above)
         unsafe {
-            std::mem::swap(self.inner.get_unchecked_mut(self.capacity - 1), &mut res);
+            core::mem::swap(self.inner.get_unchecked_mut(self.capacity - 1), &mut res);
         }
 
         self.capacity -= 1;
@@ -146,6 +137,7 @@ impl<T: Copy + Clone, const SIZE: usize> Array<T, SIZE> {
         unsafe { res.assume_init() }
     }
 
+    /// Extends the buffer from a slice, but panics if there is not enough room.
     pub fn extend_from_slice(&mut self, src: &[T]) {
         assert!(self.room_left() >= src.len());
         for i in src {
@@ -155,8 +147,24 @@ impl<T: Copy + Clone, const SIZE: usize> Array<T, SIZE> {
         }
     }
 
+    /// If the each element of the array is initialized, then you can turn it into a non-lazy one.
     pub fn as_array_init(self) -> Option<[T; SIZE]> {
         <[T; SIZE]>::try_from(self).ok()
+    }
+
+    /// Swaps the element at index with the last element in the array and removes it from the
+    /// array. If the index is the final element in the array, it is removed and the order of
+    /// is elements preserved.
+    pub fn swap_remove(&mut self, index: usize) -> Option<T> {
+        if index >= self.capacity {
+            return None;
+        }
+
+        unsafe {
+            let ptr = self.inner.as_mut_ptr();
+            core::ptr::swap(ptr.add(index), ptr.add(self.capacity - 1));
+            Some(self.pop_unchecked())
+        }
     }
 }
 
@@ -180,13 +188,13 @@ impl<T: Copy, const SIZE: usize> Deref for Array<T, SIZE> {
     type Target = [T];
 
     fn deref(&self) -> &Self::Target {
-        self.get_slice_init()
+        self.get_slice()
     }
 }
 
-impl<T: Copy, const SIZE: usize> DerefMut for Array<T, SIZE> {
+impl<T: Copy + Eq, const SIZE: usize> DerefMut for Array<T, SIZE> {
     fn deref_mut(&mut self) -> &mut Self::Target {
-        self.get_mut_slice_init()
+        self.get_mut_slice()
     }
 }
 
@@ -201,6 +209,27 @@ impl<T: Copy, const SIZE: usize> TryFrom<Array<T, SIZE>> for [T; SIZE] {
         unsafe { Ok(value.inner.as_ptr().cast::<[T; SIZE]>().read()) }
     }
 }
+
+#[derive(Debug)]
+pub enum Error {
+    Overflow,
+    Underflow,
+    NotInitialized,
+}
+
+impl Display for Error {
+    fn fmt(&self, f: &mut Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Error::Overflow => write!(f, "Error: Overflow"),
+            Error::Underflow => write!(f, "Error: Underflow"),
+            Error::NotInitialized => {
+                write!(f, "Error: All members of the array must be initialized.")
+            }
+        }
+    }
+}
+
+impl core::error::Error for Error {}
 
 #[cfg(test)]
 pub mod test {
@@ -263,5 +292,106 @@ pub mod test {
                 .get(0)
                 .is_some_and(|v| unsafe { v.assume_init().eq(&42) })
         );
+    }
+
+    #[test]
+    pub fn extend_from_slice() -> Result<(), super::Error> {
+        let mut stack: Array<u32, 20> = Array::new();
+        let mut stack2: Array<u32, 10> = Array::new();
+
+        for i in 0..10 {
+            stack.push(i)?;
+            stack2.push(i)?;
+        }
+        stack.extend_from_slice(&stack2);
+
+        assert!(stack.get_slice() == &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+
+        Ok(())
+    }
+
+    #[should_panic]
+    #[test]
+    pub fn extend_from_slice_panic_on_oob() {
+        let mut stack: Array<u32, 20> = Array::new();
+        let mut stack2: Array<u32, 11> = Array::new();
+        for i in 0..10 {
+            stack.push(i).unwrap();
+            stack2.push(i).unwrap();
+        }
+        stack2.push(0).unwrap();
+        stack.extend_from_slice(&stack2);
+    }
+
+    #[test]
+    pub fn try_from() {
+        let mut stack: Array<u32, 10> = Array::new();
+        for i in 0..10 {
+            stack.push(i).unwrap();
+        }
+        assert!(<[u32; 10]>::try_from(stack).is_ok());
+    }
+
+    #[test]
+    pub fn try_from_not_fully_init_err() {
+        let mut stack: Array<u32, 10> = Array::new();
+        for i in 0..9 {
+            stack.push(i).unwrap();
+        }
+        assert!(<[u32; 10]>::try_from(stack).is_err());
+    }
+
+    #[test]
+    pub fn get_slice() {
+        let stack: Array<u32, 0> = Array::new();
+        let s = stack.get_slice();
+        assert!(s.is_empty());
+    }
+
+    #[should_panic]
+    #[test]
+    pub fn index_oob() {
+        let stack: Array<u32, 10> = Array::new();
+        stack[1];
+    }
+
+    #[test]
+    pub fn index() {
+        let mut stack: Array<u32, 10> = Array::new();
+        stack.push(0).unwrap();
+        assert_eq!(stack[0], 0u32);
+    }
+
+    #[test]
+    pub fn swap_remove_0() {
+        let mut stack: Array<u32> = Array::new();
+        stack.push(0).unwrap();
+        stack.push(1).unwrap();
+        stack.push(2).unwrap();
+        stack.swap_remove(0).unwrap();
+        assert_eq!(stack.get_slice(), &[2, 1]);
+    }
+
+    #[test]
+    pub fn swap_remove_1() {
+        let mut stack: Array<u32> = Array::new();
+        stack.push(0).unwrap();
+        stack.push(1).unwrap();
+        stack.push(2).unwrap();
+        stack.swap_remove(2).unwrap();
+        assert_eq!(stack.get_slice(), &[0, 1]);
+    }
+
+    #[test]
+    pub fn swap_remove_oob() {
+        let mut stack: Array<u32> = Array::new();
+        stack.push(0).unwrap();
+        assert!(stack.swap_remove(1).is_none());
+    }
+
+    #[test]
+    pub fn swap_remove_empty_array() {
+        let mut stack: Array<u32> = Array::new();
+        assert!(stack.swap_remove(0).is_none());
     }
 }
