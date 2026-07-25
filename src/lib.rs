@@ -1,25 +1,35 @@
 #![no_std]
+
 use core::{
     fmt::{Display, Formatter},
     mem::MaybeUninit,
     ops::{Deref, DerefMut, Index, IndexMut},
+    ptr,
 };
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug)]
 /// interesting note: https://users.rust-lang.org/t/unnecessary-performance-penalty-for-mem-maybeuninit/84063
 /// adding a lifetime can possibly prevent a stack copy
-pub struct Array<T: Copy + Clone, const SIZE: usize = 32> {
+pub struct Array<T: Clone, const SIZE: usize = 32> {
     pub(crate) inner: [MaybeUninit<T>; SIZE],
     pub(crate) capacity: usize,
 }
 
-impl<T: Copy + Clone, const SIZE: usize> Default for Array<T, SIZE> {
+impl<T: Clone, const SIZE: usize> Clone for Array<T, SIZE> {
+    fn clone(&self) -> Self {
+        let mut new: Array<T, SIZE> = Array::new();
+        new.extend_from_slice(&self.get_slice());
+        new
+    }
+}
+
+impl<T: Clone, const SIZE: usize> Default for Array<T, SIZE> {
     fn default() -> Self {
         Array::<T, SIZE>::new()
     }
 }
 
-impl<T: Copy + Clone, const SIZE: usize> Array<T, SIZE> {
+impl<T: Clone, const SIZE: usize> Array<T, SIZE> {
     #[inline]
     pub const fn new() -> Self {
         let inner = [const { MaybeUninit::uninit() }; SIZE];
@@ -140,11 +150,11 @@ impl<T: Copy + Clone, const SIZE: usize> Array<T, SIZE> {
     /// Extends the buffer from a slice, but panics if there is not enough room.
     pub fn extend_from_slice(&mut self, src: &[T]) {
         assert!(self.room_left() >= src.len());
-        for i in src {
-            unsafe {
-                self.push_unchecked(*i);
-            }
+        let inner = self.inner[self.capacity..].as_mut_ptr() as *mut T;
+        unsafe {
+            ptr::copy_nonoverlapping(src.as_ptr(), inner, src.len());
         }
+        self.capacity += src.len();
     }
 
     /// If the each element of the array is initialized, then you can turn it into a non-lazy one.
@@ -168,7 +178,7 @@ impl<T: Copy + Clone, const SIZE: usize> Array<T, SIZE> {
     }
 }
 
-impl<T: Copy> Index<usize> for Array<T> {
+impl<T: Clone> Index<usize> for Array<T> {
     type Output = T;
 
     fn index(&self, index: usize) -> &Self::Output {
@@ -177,14 +187,14 @@ impl<T: Copy> Index<usize> for Array<T> {
     }
 }
 
-impl<T: Copy> IndexMut<usize> for Array<T> {
+impl<T: Clone> IndexMut<usize> for Array<T> {
     fn index_mut(&mut self, index: usize) -> &mut Self::Output {
         assert!(index < self.len());
         unsafe { self.inner.get_unchecked_mut(index).assume_init_mut() }
     }
 }
 
-impl<T: Copy, const SIZE: usize> Deref for Array<T, SIZE> {
+impl<T: Clone, const SIZE: usize> Deref for Array<T, SIZE> {
     type Target = [T];
 
     fn deref(&self) -> &Self::Target {
@@ -192,13 +202,13 @@ impl<T: Copy, const SIZE: usize> Deref for Array<T, SIZE> {
     }
 }
 
-impl<T: Copy + Eq, const SIZE: usize> DerefMut for Array<T, SIZE> {
+impl<T: Clone, const SIZE: usize> DerefMut for Array<T, SIZE> {
     fn deref_mut(&mut self) -> &mut Self::Target {
         self.get_mut_slice()
     }
 }
 
-impl<T: Copy, const SIZE: usize> TryFrom<Array<T, SIZE>> for [T; SIZE] {
+impl<T: Clone, const SIZE: usize> TryFrom<Array<T, SIZE>> for [T; SIZE] {
     type Error = Error;
 
     fn try_from(value: Array<T, SIZE>) -> Result<Self, Self::Error> {
