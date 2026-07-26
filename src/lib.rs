@@ -18,7 +18,7 @@ pub struct Array<T: Clone, const SIZE: usize = 32> {
 impl<T: Clone, const SIZE: usize> Clone for Array<T, SIZE> {
     fn clone(&self) -> Self {
         let mut new: Array<T, SIZE> = Array::new();
-        new.extend_from_slice(&self.get_slice());
+        new.clone_from_slice(&self.get_slice());
         new
     }
 }
@@ -26,6 +26,20 @@ impl<T: Clone, const SIZE: usize> Clone for Array<T, SIZE> {
 impl<T: Clone, const SIZE: usize> Default for Array<T, SIZE> {
     fn default() -> Self {
         Array::<T, SIZE>::new()
+    }
+}
+
+/// if T is Copy, Array should also be Copy
+impl<T: Copy, const SIZE: usize> Copy for Array<T, SIZE> {}
+
+impl<T: Copy, const SIZE: usize> Array<T, SIZE> {
+    pub fn copy_from_slice(&mut self, src: &[T]) {
+        assert!(self.room_left() >= src.len());
+        let inner = self.inner[self.capacity..].as_mut_ptr() as *mut T;
+        unsafe {
+            ptr::copy_nonoverlapping(src.as_ptr(), inner, src.len());
+        }
+        self.capacity += src.len();
     }
 }
 
@@ -133,12 +147,14 @@ impl<T: Clone, const SIZE: usize> Array<T, SIZE> {
     }
 
     /// Extends the buffer from a slice, but panics if there is not enough room.
-    pub fn extend_from_slice(&mut self, src: &[T]) {
+    pub fn clone_from_slice(&mut self, src: &[T]) {
         assert!(self.room_left() >= src.len());
-        let inner = self.inner[self.capacity..].as_mut_ptr() as *mut T;
-        unsafe {
-            ptr::copy_nonoverlapping(src.as_ptr(), inner, src.len());
+        for i in src.into_iter() {
+            unsafe {
+                self.push_unchecked(i.clone());
+            }
         }
+
         self.capacity += src.len();
     }
 
@@ -229,7 +245,6 @@ impl core::error::Error for Error {}
 #[cfg(test)]
 pub mod test {
     use super::*;
-
     #[test]
     fn room_left() {
         let mut stack: Array<u32> = Array::new();
@@ -298,7 +313,7 @@ pub mod test {
             stack.push(i)?;
             stack2.push(i)?;
         }
-        stack.extend_from_slice(&stack2);
+        stack.copy_from_slice(&stack2);
 
         assert!(stack.get_slice() == &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
 
@@ -315,7 +330,7 @@ pub mod test {
             stack2.push(i).unwrap();
         }
         stack2.push(0).unwrap();
-        stack.extend_from_slice(&stack2);
+        stack.copy_from_slice(&stack2);
     }
 
     #[test]
