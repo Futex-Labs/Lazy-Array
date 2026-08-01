@@ -8,8 +8,6 @@ use core::{
 };
 
 #[derive(Debug)]
-/// interesting note: https://users.rust-lang.org/t/unnecessary-performance-penalty-for-mem-maybeuninit/84063
-/// adding a lifetime can possibly prevent a stack copy
 pub struct Array<T: Clone, const SIZE: usize = 32> {
     pub(crate) inner: [MaybeUninit<T>; SIZE],
     pub(crate) capacity: usize,
@@ -29,8 +27,7 @@ impl<T: Clone, const SIZE: usize> Default for Array<T, SIZE> {
     }
 }
 
-/// if T is Copy, Array should also be Copy
-impl<T: Copy, const SIZE: usize> Copy for Array<T, SIZE> {}
+impl<T: Copy + Clone, const SIZE: usize> Copy for Array<T, SIZE> {}
 
 impl<T: Copy, const SIZE: usize> Array<T, SIZE> {
     pub fn copy_from_slice(&mut self, src: &[T]) {
@@ -241,6 +238,65 @@ impl Display for Error {
 }
 
 impl core::error::Error for Error {}
+
+#[cfg(feature = "serde")]
+pub mod serde_integration {
+    use super::Array;
+    use core::{fmt, marker::PhantomData};
+    use serde::{
+        de::{Deserialize, Deserializer, SeqAccess, Visitor},
+        ser::Serialize,
+    };
+
+    impl<const SIZE: usize, T: Clone + Serialize> Serialize for Array<T, SIZE> {
+        fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+        where
+            S: serde::Serializer,
+        {
+            self.get_slice().serialize(serializer)
+        }
+    }
+
+    impl<'de, T, const SIZE: usize> Deserialize<'de> for Array<T, SIZE>
+    where
+        T: Deserialize<'de> + Clone,
+    {
+        fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+        where
+            D: Deserializer<'de>,
+        {
+            deserializer.deserialize_seq(ArrayVisitor(PhantomData))
+        }
+    }
+
+    struct ArrayVisitor<T, const SIZE: usize>(PhantomData<T>);
+
+    impl<'de, T, const SIZE: usize> Visitor<'de> for ArrayVisitor<T, SIZE>
+    where
+        T: Deserialize<'de> + Clone,
+    {
+        type Value = Array<T, SIZE>;
+
+        fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+            write!(formatter, "a sequence with at most {} elements", SIZE)
+        }
+
+        fn visit_seq<A>(self, mut seq: A) -> Result<Self::Value, A::Error>
+        where
+            A: SeqAccess<'de>,
+        {
+            let mut array = Array::new();
+            while let Some(elem) = seq.next_element()? {
+                array
+                    .push(elem)
+                    .map_err(|_| serde::de::Error::custom("Buffer is too small"))?;
+            }
+            Ok(array)
+        }
+    }
+}
+
+
 
 #[cfg(test)]
 pub mod test {
