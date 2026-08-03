@@ -3,7 +3,7 @@
 //!# LazyArray: a stack based buffer that permits lazy initialization.
 //!
 //!  Initializing a large stack allocation can be costly or just inconvenient.
-//!  LazyArray delays the need to initialize the entire stack's entire memory allocation.
+//!  LazyArray delays the need to initialize the entire stack allocation.
 //!  LazyArray is particularly useful if want to similar ergonomics to alloc::vec::Vec without
 //!  allocating memory on the heap. LazyArray has no dependencies, not even the standard library.
 //!
