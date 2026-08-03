@@ -2,10 +2,10 @@
 
 //!# FxArray: a stack based buffer that permits lazy initialization.
 //!
-//!  Initializing a large stack allocation can be costly or just inconvenient.
-//!  FxArray delays the need to initialize the entire stack allocation.
-//!  FxArray is particularly useful if you want similar ergonomics to alloc::vec::Vec without
-//!  allocating memory on the heap. FxArray has no dependencies, not even the standard library.
+//!  Initializing a large stack allocation can be costly or just inconvenient. FxArray allows 
+//!  a stack allocated buffer to be lazily initialized. FxArray is particularly useful if you 
+//!  want similar ergonomics to alloc::vec::Vec without allocating memory on the heap. This crate 
+//!  has no dependencies, not even the standard library.
 //!
 //!  The main difference between fx_array::Array and alloc::vec::Vec is that this stack allocation 
 //!  cannot grow like it's heap-based counterpart. Moreover, unlike Vec, `Array::push(..)` returns Result<(), Error>. 
