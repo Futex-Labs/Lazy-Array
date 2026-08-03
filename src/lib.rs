@@ -50,6 +50,8 @@ use core::{
 /// This is shorthand for a partially initialized array.
 /// An array size must be annotated in the type declaration.
 /// ```rust
+/// use lazy_array::{array, Array};
+///
 /// let my_array: Array<_, 10> = array!["a", "b", "c"];
 /// ```
 #[macro_export]
