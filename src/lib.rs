@@ -1,11 +1,68 @@
 #![no_std]
 
+//!# LazyArray: a stack based buffer that permits lazy initialization.
+//!
+//!  Initializing a large stack allocation can be costly or just inconvenient.
+//!  LazyArray delays the need to initialize the entire stack's entire memory allocation.
+//!  LazyArray is particularly useful if want to similar ergonomics to alloc::vec::Vec without
+//!  allocating memory on the heap. LazyArray has no dependencies, not even the standard library.
+//!
+//!  The main difference between lazy_array::Array and alloc::vec::Vec is that this stack allocation 
+//!  cannot grow like it's heap-based counterpart. Moreover, unlike Vec, `Array::push(..)` returns Result<(), Error>. 
+//!  This is because the array has a bounded capacity & the upper limit of stack memory is much smaller than the heap's,
+//!
+//!  When T is Copy, Array is also Copy. Likewise, when T is Clone, Array will only be clonable.
+//!
+//!  ```rust
+//!  use lazy_array::{Array, array};
+//!
+//!  // The default size is 32, the capcity can be changed
+//!  // by adding or changing the const generic. For example,
+//!  // changing the capacity to 300 would look as follows:
+//!  let mut array: Array<i32, 300> = Array::new();
+//!
+//!  // You can push to the array if it has enough room.
+//!  array.push(2).unwrap();
+//!  array.push(3).unwrap();
+//!  let popped = array.pop();
+//!
+//!  assert!(popped.is_ok_and(|e| e.eq(&3)));
+//!  assert_eq!(array.len(), 1);
+//!
+//!  array[0] = 1;
+//!  assert!(array.get(0).is_some_and(|e| e.eq(&1)));
+//!
+//!  // This library also offers a shorthand for (partially) initialized arrays.
+//!  // Usage of this macro will force the developer to declare the size 
+//!  // of the array as it cannot be inferred from usage.
+//!  let example: Array<_, 10> = array![1, 2, 3];
+//!
+//!  ```
+
 use core::{
     fmt::{Display, Formatter},
     mem::MaybeUninit,
     ops::{Deref, DerefMut, Index, IndexMut},
     ptr,
 };
+
+/// This is shorthand for a partially initialized array.
+/// An array size must be annotated in the type declaration.
+/// ```rust
+/// let my_array: Array<_, 10> = array!["a", "b", "c"];
+/// ```
+#[macro_export]
+macro_rules! array {
+    ($($e:expr),+) => {
+        {
+            let mut array = Array::new();
+            $(
+                array.push($e).expect("You attempted to write out of the buffer's bounds.");
+            )+
+            array
+        }
+    };
+}
 
 #[derive(Debug)]
 pub struct Array<T: Clone, const SIZE: usize = 32> {
@@ -38,6 +95,7 @@ impl<T: Clone, const SIZE: usize> Default for Array<T, SIZE> {
 impl<T: Copy + Clone, const SIZE: usize> Copy for Array<T, SIZE> {}
 
 impl<T: Copy, const SIZE: usize> Array<T, SIZE> {
+    /// Extends the buffer from a slice, but panics if there is not enough room.
     pub fn copy_from_slice(&mut self, src: &[T]) {
         assert!(self.room_left() >= src.len());
         let inner = self.inner[self.capacity..].as_mut_ptr() as *mut T;
@@ -56,28 +114,35 @@ impl<T: Clone, const SIZE: usize> Array<T, SIZE> {
         Self { inner, capacity }
     }
 
+    /// This is the overall size that the array can store.
     pub const fn size(&self) -> usize {
         SIZE
     }
 
+    /// This is true when the buffer is fully uninitialized.
     pub fn is_empty(&self) -> bool {
         self.capacity == 0
     }
 
+    /// The total number of elements currently stored.
     pub fn len(&self) -> usize {
         self.capacity
     }
 
+    /// This is true when the buffer is at capacity.
     #[inline(always)]
     pub fn is_max_size(&self) -> bool {
         self.capacity == SIZE
     }
 
+    /// Returns the amount of room left in the buffer.
     #[inline]
     pub const fn room_left(&self) -> usize {
         SIZE - self.capacity
     }
 
+    /// Returns a reference an element in the buffer; 
+    /// None if `index` is out of bounds.
     pub fn get(&self, index: usize) -> Option<&T> {
         if index >= self.capacity {
             return None;
@@ -86,6 +151,8 @@ impl<T: Clone, const SIZE: usize> Array<T, SIZE> {
         Some(unsafe { self.inner.get_unchecked(index).assume_init_ref() })
     }
 
+    /// Returns a mutable reference an element in the buffer; 
+    /// None if `index` is out of bounds.
     pub fn get_mut(&mut self, index: usize) -> Option<&mut T> {
         if index >= self.capacity {
             return None;
@@ -94,13 +161,13 @@ impl<T: Clone, const SIZE: usize> Array<T, SIZE> {
         Some(unsafe { self.inner.get_unchecked_mut(index).assume_init_mut() })
     }
 
-    /// Gets an initialized slice of memory from the stack
+    /// Gets an initialized slice of memory from the buffer.
     pub fn get_slice(&self) -> &[T] {
         let slice = unsafe { self.inner.get_unchecked(0..self.capacity) };
         unsafe { slice.assume_init_ref() }
     }
 
-    /// Gets an initialized slice of memory from the stack
+    /// Gets an initialized slice of memory from the buffer.
     pub fn get_mut_slice(&mut self) -> &mut [T] {
         unsafe {
             let slice = self.inner.get_unchecked_mut(0..self.capacity);
@@ -108,7 +175,11 @@ impl<T: Clone, const SIZE: usize> Array<T, SIZE> {
         }
     }
 
-    /// Invariant: Developer must guarantee that the buffer will not overflow its bounds.
+    /// Appends T to the buffer.
+    /// 
+    /// Safety:
+    ///
+    /// The developer must guarantee that the buffer will not overflow its bounds.
     /// Failure to uphold this invariant will result in undefined behavior.
     pub unsafe fn push_unchecked(&mut self, value: T) {
         unsafe {
@@ -117,6 +188,7 @@ impl<T: Clone, const SIZE: usize> Array<T, SIZE> {
         self.capacity += 1;
     }
 
+    /// Appends T to the buffer. Returns Error::Overflow if there is not enough room.
     pub fn push(&mut self, value: T) -> Result<(), Error> {
         if self.capacity >= SIZE {
             Err(Error::Overflow)?;
@@ -126,6 +198,8 @@ impl<T: Clone, const SIZE: usize> Array<T, SIZE> {
         Ok(())
     }
 
+    /// Removes the last element in the buffer and returns it. 
+    /// Returns Error::Underflow if there are no elements left.
     pub fn pop(&mut self) -> Result<T, Error> {
         if self.capacity == 0 {
             Err(Error::Underflow)?
@@ -133,7 +207,12 @@ impl<T: Clone, const SIZE: usize> Array<T, SIZE> {
 
         Ok(unsafe { self.pop_unchecked() })
     }
-
+    /// Removes the last element in the buffer and returns it. 
+    /// 
+    /// Safety:
+    ///
+    /// There must be at least one element in the buffer, otherwise 
+    /// undefined behavior is imminent.
     pub unsafe fn pop_unchecked(&mut self) -> T {
         let mut res: MaybeUninit<T> = MaybeUninit::uninit();
         // SAFETY:
@@ -163,7 +242,7 @@ impl<T: Clone, const SIZE: usize> Array<T, SIZE> {
         self.capacity += src.len();
     }
 
-    /// If the each element of the array is initialized, then you can turn it into a non-lazy one.
+    /// If the each element of the array is initialized, then it be casted into a non-lazy one.
     pub fn as_array_init(self) -> Option<[T; SIZE]> {
         <[T; SIZE]>::try_from(self).ok()
     }
