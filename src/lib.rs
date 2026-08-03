@@ -1,20 +1,20 @@
 #![no_std]
 
-//!# LazyArray: a stack based buffer that permits lazy initialization.
+//!# FxArray: a stack based buffer that permits lazy initialization.
 //!
 //!  Initializing a large stack allocation can be costly or just inconvenient.
-//!  LazyArray delays the need to initialize the entire stack allocation.
-//!  LazyArray is particularly useful if want to similar ergonomics to alloc::vec::Vec without
-//!  allocating memory on the heap. LazyArray has no dependencies, not even the standard library.
+//!  FxArray delays the need to initialize the entire stack allocation.
+//!  FxArray is particularly useful if you want similar ergonomics to alloc::vec::Vec without
+//!  allocating memory on the heap. FxArray has no dependencies, not even the standard library.
 //!
-//!  The main difference between lazy_array::Array and alloc::vec::Vec is that this stack allocation 
+//!  The main difference between fx_array::Array and alloc::vec::Vec is that this stack allocation 
 //!  cannot grow like it's heap-based counterpart. Moreover, unlike Vec, `Array::push(..)` returns Result<(), Error>. 
 //!  This is because the array has a bounded capacity & the upper limit of stack memory is much smaller than the heap's,
 //!
 //!  When T is Copy, Array is also Copy. Likewise, when T is Clone, Array will only be clonable.
 //!
 //!  ```rust
-//!  use lazy_array::{Array, array};
+//!  use fx_array::{Array, array};
 //!
 //!  // The default size is 32, the capcity can be changed
 //!  // by adding or changing the const generic. For example,
@@ -50,7 +50,7 @@ use core::{
 /// This is shorthand for a partially initialized array.
 /// An array size must be annotated in the type declaration.
 /// ```rust
-/// use lazy_array::{array, Array};
+/// use fx_array::{array, Array};
 ///
 /// let my_array: Array<_, 10> = array!["a", "b", "c"];
 /// ```

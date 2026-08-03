@@ -1,12 +1,12 @@
-# LazyArray: a stack based buffer that permits lazy initialization.
+# FxArray: a stack based buffer that permits lazy initialization.
 
 Initializing a large stack allocation can be costly or just inconvenient.
-LazyArray delays the need to initialize the entire stack allocation.
-LazyArray is particularly useful if want to similar ergonomics to alloc::vec::Vec without
-allocating memory on the heap. LazyArray has no dependencies, not even the standard library.
+FxArray delays the need to initialize the entire stack allocation.
+FxArray is particularly useful if you want similar ergonomics to alloc::vec::Vec without
+allocating memory on the heap. FxArray has no dependencies, not even the standard library.
 
   ```rust
-  use lazy_array::{Array, array};
+  use fx_array::{Array, array};
 
   // The default size is 32, the capcity can be changed
   // by adding or changing the const generic. For example,
@@ -36,5 +36,5 @@ allocating memory on the heap. LazyArray has no dependencies, not even the stand
 This crate optionally supports serde for serialization and deserialization.
 
 ```toml
-lazy_array = { version = "0.1.0", features = ["serde"] }
+fx_array = { version = "0.1.0", features = ["serde"] }
 ```

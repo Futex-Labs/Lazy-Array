@@ -1,8 +1,8 @@
 [package]
-name = "lazy_array"
+name = "fx_array"
 version = "0.1.0"
 edition = "2024"
-description = "An ergonomic stack allocated String."
+description = "A stack buffer that can be lazily initialized."
 authors = ["Futex Labs <opensource@futexlabs.io>"]
 license = "MIT"
 readme = "README.md"
