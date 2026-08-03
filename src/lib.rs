@@ -13,6 +13,14 @@ pub struct Array<T: Clone, const SIZE: usize = 32> {
     pub(crate) capacity: usize,
 }
 
+impl<T: Clone + PartialEq, const SIZE: usize> PartialEq for Array<T, SIZE> {
+    fn eq(&self, other: &Self) -> bool {
+        self.get_slice() == other.get_slice() && self.capacity == other.capacity
+    }
+}
+
+impl<T: Clone + PartialEq + Eq, const SIZE: usize> Eq for Array<T, SIZE> {}
+
 impl<T: Clone, const SIZE: usize> Clone for Array<T, SIZE> {
     fn clone(&self) -> Self {
         let mut new: Array<T, SIZE> = Array::new();
@@ -296,11 +304,11 @@ pub mod serde_integration {
     }
 }
 
-
-
 #[cfg(test)]
 pub mod test {
     use super::*;
+    extern crate alloc;
+
     #[test]
     fn room_left() {
         let mut stack: Array<u32> = Array::new();
@@ -459,5 +467,27 @@ pub mod test {
     pub fn swap_remove_empty_array() {
         let mut stack: Array<u32> = Array::new();
         assert!(stack.swap_remove(0).is_none());
+    }
+
+    #[test]
+    #[cfg(feature = "serde")]
+    pub fn serde() {
+        let mut arr: Array<i32> = Array::new();
+        arr.push(0).unwrap();
+        arr.push(1).unwrap();
+        arr.push(2).unwrap();
+
+        let mut vec = alloc::vec::Vec::new();
+        vec.push(0);
+        vec.push(1);
+        vec.push(2);
+
+        let ser_arr = serde_json::to_string(&arr).unwrap();
+        let ser_vec = serde_json::to_string(&vec).unwrap();
+
+        assert_eq!(ser_arr, ser_vec);
+
+        let deser_arr: Array<i32> = serde_json::from_str(&ser_arr).unwrap();
+        assert_eq!(deser_arr, arr);
     }
 }
