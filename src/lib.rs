@@ -40,6 +40,7 @@
 //!  ```
 
 use core::{
+    hash::Hash,
     fmt::{Display, Formatter},
     mem::MaybeUninit,
     ops::{Deref, DerefMut, Index, IndexMut},
@@ -68,6 +69,12 @@ macro_rules! array {
 pub struct Array<T: Clone, const SIZE: usize = 32> {
     pub(crate) inner: [MaybeUninit<T>; SIZE],
     pub(crate) capacity: usize,
+}
+
+impl<T: Clone + Hash, const SIZE: usize> Hash for Array<T, SIZE> {
+    fn hash<H: core::hash::Hasher>(&self, state: &mut H) {
+        self.get_slice().hash(state);
+    }
 }
 
 impl<T: Clone + PartialEq, const SIZE: usize> PartialEq for Array<T, SIZE> {
