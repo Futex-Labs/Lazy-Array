@@ -1,4 +1,4 @@
-//#![no_std]
+#![no_std]
 
 //!# FxArray: a stack based buffer that permits lazy initialization.
 //!
