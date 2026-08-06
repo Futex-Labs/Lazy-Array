@@ -1,4 +1,4 @@
-#![no_std]
+//#![no_std]
 
 //!# FxArray: a stack based buffer that permits lazy initialization.
 //!
@@ -247,8 +247,6 @@ impl<T: Clone, const SIZE: usize> Array<T, SIZE> {
                 self.push_unchecked(i.clone());
             }
         }
-
-        self.capacity += src.len();
     }
 
     /// If the each element of the array is initialized, then it be casted into a non-lazy one.
@@ -396,6 +394,7 @@ pub mod serde_integration {
 pub mod test {
     use super::*;
     extern crate alloc;
+    use alloc::string::String;
 
     #[test]
     fn room_left() {
@@ -483,6 +482,14 @@ pub mod test {
         }
         stack2.push(0).unwrap();
         stack.copy_from_slice(&stack2);
+    }
+
+    #[test]
+    pub fn clone_from_slice() {
+        let src = &[String::new(), String::new()];
+        let mut array: Array<String, 2> = Array::new();
+        array.clone_from_slice(src);
+        assert_eq!(array.get_slice(), src);
     }
 
     #[test]
