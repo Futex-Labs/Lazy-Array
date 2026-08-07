@@ -2,19 +2,19 @@
 
 //!# FxArray: a stack based buffer that permits lazy initialization.
 //!
-//!  Initializing a large stack allocation can be costly or just inconvenient. FxArray allows 
-//!  a stack allocated buffer to be lazily initialized. FxArray is particularly useful if you 
-//!  want similar ergonomics to alloc::vec::Vec without allocating memory on the heap. This crate 
+//!  Initializing a large stack allocation can be costly or just inconvenient. FxArray allows
+//!  a stack allocated buffer to be lazily initialized. FxArray is particularly useful if you
+//!  want similar ergonomics to alloc::vec::Vec without allocating memory on the heap. This crate
 //!  has no dependencies, not even the standard library.
 //!
-//!  The main difference between fx_array::Array and alloc::vec::Vec is that this stack allocation 
-//!  cannot grow like it's heap-based counterpart. Moreover, unlike Vec, `Array::push(..)` returns Result<(), Error>. 
+//!  The main difference between fx_array::Array and alloc::vec::Vec is that this stack allocation
+//!  cannot grow like it's heap-based counterpart. Moreover, unlike Vec, `Array::push(..)` returns Result<(), Error>.
 //!  This is because the array has a bounded capacity & the upper limit of stack memory is much smaller than the heap's,
 //!
 //!  When T is Copy, Array is also Copy. Likewise, when T is Clone, Array will only be clonable.
 //!
 //!  ```rust
-//!  use fx_array::{Array, array};
+//!  use fx_array::{Array, array, FxArray};
 //!
 //!  // The default size is 32, the capcity can be changed
 //!  // by adding or changing the const generic. For example,
@@ -33,15 +33,15 @@
 //!  assert!(array.get(0).is_some_and(|e| e.eq(&1)));
 //!
 //!  // This library also offers a shorthand for (partially) initialized arrays.
-//!  // Usage of this macro will force the developer to declare the size 
+//!  // Usage of this macro will force the developer to declare the size
 //!  // of the array as it cannot be inferred from usage.
 //!  let example: Array<_, 10> = array![1, 2, 3];
 //!
 //!  ```
 
 use core::{
-    hash::Hash,
     fmt::{Display, Formatter},
+    hash::Hash,
     mem::MaybeUninit,
     ops::{Deref, DerefMut, Index, IndexMut},
     ptr,
@@ -50,7 +50,7 @@ use core::{
 /// This is shorthand for a partially initialized array.
 /// An array size must be annotated in the type declaration.
 /// ```rust
-/// use fx_array::{array, Array};
+/// use fx_array::{array, Array, FxArray};
 ///
 /// let my_array: Array<_, 10> = array!["a", "b", "c"];
 /// ```
@@ -67,180 +67,77 @@ macro_rules! array {
     };
 }
 
+/// This is shorthand for a partially initialized array.
+/// An array size must be annotated in the type declaration.
+/// ```rust
+/// use fx_array::{h_array, HArray, FxArray};
+///
+/// let my_array: HArray<_, 10> = h_array!["a", "b", "c"];
+/// ```
+#[macro_export]
+macro_rules! h_array {
+    ($($e:expr),+) => {
+        {
+            let mut array = HArray::new();
+            $(
+                array.push($e).expect("You attempted to write out of the buffer's bounds.");
+            )+
+            array
+        }
+    };
+}
+
 #[derive(Debug)]
-pub struct Array<T: Clone, const SIZE: usize = 32> {
+pub struct HArray<T, const SIZE: usize = 32> {
     pub(crate) inner: [MaybeUninit<T>; SIZE],
     pub(crate) capacity: usize,
 }
 
-impl<T: Clone + Hash, const SIZE: usize> Hash for Array<T, SIZE> {
-    fn hash<H: core::hash::Hasher>(&self, state: &mut H) {
-        self.get_slice().hash(state);
-    }
-}
-
-impl<T: Clone + PartialEq, const SIZE: usize> PartialEq for Array<T, SIZE> {
-    fn eq(&self, other: &Self) -> bool {
-        self.get_slice() == other.get_slice() && self.capacity == other.capacity
-    }
-}
-
-impl<T: Clone + PartialEq + Eq, const SIZE: usize> Eq for Array<T, SIZE> {}
-
-impl<T: Clone, const SIZE: usize> Clone for Array<T, SIZE> {
+impl<T: Clone, const SIZE: usize> Clone for HArray<T, SIZE> {
     fn clone(&self) -> Self {
-        let mut new: Array<T, SIZE> = Array::new();
+        let mut new: HArray<T, SIZE> = HArray::new();
         new.clone_from_slice(&self.get_slice());
         new
     }
 }
 
-impl<T: Clone, const SIZE: usize> Default for Array<T, SIZE> {
+impl<T: Clone, const SIZE: usize> FxArrayClone<T, SIZE> for HArray<T, SIZE> {}
+impl<T, const SIZE: usize> Drop for HArray<T, SIZE> {
+    fn drop(&mut self) {
+        if core::mem::needs_drop::<T>() {
+            for i in 0..self.capacity {
+                unsafe { self.inner[i].assume_init_drop() };
+            }
+        }
+    }
+}
+
+#[derive(Debug)]
+pub struct Array<T, const SIZE: usize = 32> {
+    pub(crate) inner: [MaybeUninit<T>; SIZE],
+    pub(crate) capacity: usize,
+}
+
+impl<T: Copy, const SIZE: usize> Clone for Array<T, SIZE> {
+    fn clone(&self) -> Self {
+        let mut new: Array<T, SIZE> = Array::new();
+        new.copy_from_slice(&self.get_slice());
+        new
+    }
+}
+
+impl<T, const SIZE: usize> Default for Array<T, SIZE> {
     fn default() -> Self {
         Array::<T, SIZE>::new()
     }
 }
 
-impl<T: Copy + Clone, const SIZE: usize> Copy for Array<T, SIZE> {}
+impl<T: Copy, const SIZE: usize> Copy for Array<T, SIZE> {}
+impl<T: Copy, const SIZE: usize> FxArrayCopy<T, SIZE> for Array<T, SIZE> {}
 
-impl<T: Copy, const SIZE: usize> Array<T, SIZE> {
+trait FxArrayClone<T: Clone, const SIZE: usize>: FxArray<T, SIZE> {
     /// Extends the buffer from a slice, but panics if there is not enough room.
-    pub fn copy_from_slice(&mut self, src: &[T]) {
-        assert!(self.room_left() >= src.len());
-        let inner = self.inner[self.capacity..].as_mut_ptr() as *mut T;
-        unsafe {
-            ptr::copy_nonoverlapping(src.as_ptr(), inner, src.len());
-        }
-        self.capacity += src.len();
-    }
-}
-
-impl<T: Clone, const SIZE: usize> Array<T, SIZE> {
-    #[inline]
-    pub const fn new() -> Self {
-        let inner = [const { MaybeUninit::uninit() }; SIZE];
-        let capacity = 0;
-        Self { inner, capacity }
-    }
-
-    /// This is the overall size that the array can store.
-    pub const fn size(&self) -> usize {
-        SIZE
-    }
-
-    /// This is true when the buffer is fully uninitialized.
-    pub fn is_empty(&self) -> bool {
-        self.capacity == 0
-    }
-
-    /// The total number of elements currently stored.
-    pub fn len(&self) -> usize {
-        self.capacity
-    }
-
-    /// This is true when the buffer is at capacity.
-    #[inline(always)]
-    pub fn is_max_size(&self) -> bool {
-        self.capacity == SIZE
-    }
-
-    /// Returns the amount of room left in the buffer.
-    #[inline]
-    pub const fn room_left(&self) -> usize {
-        SIZE - self.capacity
-    }
-
-    /// Returns a reference an element in the buffer; 
-    /// None if `index` is out of bounds.
-    pub fn get(&self, index: usize) -> Option<&T> {
-        if index >= self.capacity {
-            return None;
-        }
-
-        Some(unsafe { self.inner.get_unchecked(index).assume_init_ref() })
-    }
-
-    /// Returns a mutable reference an element in the buffer; 
-    /// None if `index` is out of bounds.
-    pub fn get_mut(&mut self, index: usize) -> Option<&mut T> {
-        if index >= self.capacity {
-            return None;
-        }
-
-        Some(unsafe { self.inner.get_unchecked_mut(index).assume_init_mut() })
-    }
-
-    /// Gets an initialized slice of memory from the buffer.
-    pub fn get_slice(&self) -> &[T] {
-        let slice = unsafe { self.inner.get_unchecked(0..self.capacity) };
-        unsafe { slice.assume_init_ref() }
-    }
-
-    /// Gets an initialized slice of memory from the buffer.
-    pub fn get_mut_slice(&mut self) -> &mut [T] {
-        unsafe {
-            let slice = self.inner.get_unchecked_mut(0..self.capacity);
-            slice.assume_init_mut()
-        }
-    }
-
-    /// Appends T to the buffer.
-    /// 
-    /// Safety:
-    ///
-    /// The developer must guarantee that the buffer will not overflow its bounds.
-    /// Failure to uphold this invariant will result in undefined behavior.
-    pub unsafe fn push_unchecked(&mut self, value: T) {
-        unsafe {
-            *self.inner.get_unchecked_mut(self.capacity) = MaybeUninit::new(value);
-        }
-        self.capacity += 1;
-    }
-
-    /// Appends T to the buffer. Returns Error::Overflow if there is not enough room.
-    pub fn push(&mut self, value: T) -> Result<(), Error> {
-        if self.capacity >= SIZE {
-            Err(Error::Overflow)?;
-        }
-
-        unsafe { self.push_unchecked(value) }
-        Ok(())
-    }
-
-    /// Removes the last element in the buffer and returns it. 
-    /// Returns Error::Underflow if there are no elements left.
-    pub fn pop(&mut self) -> Result<T, Error> {
-        if self.capacity == 0 {
-            Err(Error::Underflow)?
-        }
-
-        Ok(unsafe { self.pop_unchecked() })
-    }
-    /// Removes the last element in the buffer and returns it. 
-    /// 
-    /// Safety:
-    ///
-    /// There must be at least one element in the buffer, otherwise 
-    /// undefined behavior is imminent.
-    pub unsafe fn pop_unchecked(&mut self) -> T {
-        let mut res: MaybeUninit<T> = MaybeUninit::uninit();
-        // SAFETY:
-        // - inner fields are not pub
-        // - memory is initialized (see: check above)
-        unsafe {
-            core::mem::swap(self.inner.get_unchecked_mut(self.capacity - 1), &mut res);
-        }
-
-        self.capacity -= 1;
-
-        // SAFETY:
-        // - res is initialized because the value contained in the stack
-        // originally is now inhabitting the previously uninitialized memory from swap
-        unsafe { res.assume_init() }
-    }
-
-    /// Extends the buffer from a slice, but panics if there is not enough room.
-    pub fn clone_from_slice(&mut self, src: &[T]) {
+    fn clone_from_slice(&mut self, src: &[T]) {
         assert!(self.room_left() >= src.len());
         for i in src.into_iter() {
             unsafe {
@@ -248,69 +145,325 @@ impl<T: Clone, const SIZE: usize> Array<T, SIZE> {
             }
         }
     }
+}
+
+trait FxArrayCopy<T: Copy, const SIZE: usize>: FxArray<T, SIZE> {
+    /// Extends the buffer from a slice, but panics if there is not enough room.
+    fn copy_from_slice(&mut self, src: &[T]) {
+        assert!(self.room_left() >= src.len());
+        let capacity = *self.capacity();
+        let inner = self.inner_mut()[capacity..].as_mut_ptr() as *mut T;
+        unsafe {
+            ptr::copy_nonoverlapping(src.as_ptr(), inner, src.len());
+        }
+        *self.capacity_mut() += src.len();
+    }
+}
+
+pub trait FxArray<T, const SIZE: usize> {
+    fn new() -> Self;
+    fn capacity(&self) -> &usize;
+    fn capacity_mut(&mut self) -> &mut usize;
+    fn inner_mut(&mut self) -> &mut [MaybeUninit<T>];
+    fn get_inner(&self) -> &[MaybeUninit<T>];
+
+    /// This is the overall size that the array can store.
+    fn size(&self) -> usize {
+        SIZE
+    }
+
+    /// This is true when the buffer is fully uninitialized.
+    fn is_empty(&self) -> bool {
+        self.capacity() == &0
+    }
+
+    /// The total number of elements currently stored.
+    fn len(&self) -> usize {
+        *self.capacity()
+    }
+
+    /// This is true when the buffer is at capacity.
+    #[inline(always)]
+    fn is_max_size(&self) -> bool {
+        self.capacity() == &SIZE
+    }
+
+    /// Returns the amount of room left in the buffer.
+    #[inline]
+    fn room_left(&self) -> usize {
+        SIZE - self.capacity()
+    }
+
+    /// Returns a reference an element in the buffer;
+    /// None if `index` is out of bounds.
+    fn get(&self, index: usize) -> Option<&T> {
+        if &index >= self.capacity() {
+            return None;
+        }
+
+        Some(unsafe { self.get_inner().get_unchecked(index).assume_init_ref() })
+    }
+
+    /// Returns a mutable reference an element in the buffer;
+    /// None if `index` is out of bounds.
+    fn get_mut(&mut self, index: usize) -> Option<&mut T> {
+        if &index >= self.capacity() {
+            return None;
+        }
+
+        Some(unsafe { self.inner_mut().get_unchecked_mut(index).assume_init_mut() })
+    }
+
+    /// Gets an initialized slice of memory from the buffer.
+    fn get_slice(&self) -> &[T] {
+        let slice = unsafe { self.get_inner().get_unchecked(0..*self.capacity()) };
+        unsafe { slice.assume_init_ref() }
+    }
+
+    /// Gets an initialized slice of memory from the buffer.
+    fn get_mut_slice(&mut self) -> &mut [T] {
+        let capacity = *self.capacity();
+        unsafe {
+            let slice = self.inner_mut().get_unchecked_mut(0..capacity);
+            slice.assume_init_mut()
+        }
+    }
+
+    /// Appends T to the buffer.
+    ///
+    /// Safety:
+    ///
+    /// The developer must guarantee that the buffer will not overflow its bounds.
+    /// Failure to uphold this invariant will result in undefined behavior.
+    unsafe fn push_unchecked(&mut self, value: T) {
+        let capacity = *self.capacity();
+        unsafe {
+            *self.inner_mut().get_unchecked_mut(capacity) = MaybeUninit::new(value);
+        }
+        *self.capacity_mut() += 1;
+    }
+
+    /// Appends T to the buffer. Returns Error::Overflow if there is not enough room.
+    fn push(&mut self, value: T) -> Result<(), Error> {
+        if self.capacity() >= &SIZE {
+            Err(Error::Overflow)?;
+        }
+
+        unsafe { self.push_unchecked(value) }
+        Ok(())
+    }
+
+    /// Removes the last element in the buffer and returns it.
+    /// Returns Error::Underflow if there are no elements left.
+    fn pop(&mut self) -> Result<T, Error> {
+        if self.capacity() == &0 {
+            Err(Error::Underflow)?
+        }
+
+        Ok(unsafe { self.pop_unchecked() })
+    }
+
+    /// Removes the last element in the buffer and returns it.
+    ///
+    /// Safety:
+    ///
+    /// There must be at least one element in the buffer, otherwise
+    /// undefined behavior is imminent.
+    unsafe fn pop_unchecked(&mut self) -> T {
+        let mut res: MaybeUninit<T> = MaybeUninit::uninit();
+        // SAFETY:
+        // - inner fields are not pub
+        // - memory is initialized (see: check above)
+        let last = self.capacity() - 1;
+        unsafe {
+            core::mem::swap(self.inner_mut().get_unchecked_mut(last), &mut res);
+        }
+
+        *self.capacity_mut() -= 1;
+
+        // SAFETY:
+        // - res is initialized because the value contained in the stack
+        // originally is now inhabitting the previously uninitialized memory from swap
+        unsafe { res.assume_init() }
+    }
+    //
 
     /// If the each element of the array is initialized, then it be casted into a non-lazy one.
-    pub fn as_array_init(self) -> Option<[T; SIZE]> {
-        <[T; SIZE]>::try_from(self).ok()
-    }
+    // fn as_array_init(self) -> Option<[T; SIZE]> {
+    //     <[T; SIZE]>::try_from(self).ok()
+    // }
 
     /// Swaps the element at index with the last element in the array and removes it from the
     /// array. If the index is the final element in the array, it is removed and the order of
     /// is elements preserved.
-    pub fn swap_remove(&mut self, index: usize) -> Option<T> {
-        if index >= self.capacity {
+    fn swap_remove(&mut self, index: usize) -> Option<T> {
+        if &index >= self.capacity() {
             return None;
         }
 
         unsafe {
-            let ptr = self.inner.as_mut_ptr();
-            core::ptr::swap(ptr.add(index), ptr.add(self.capacity - 1));
+            let ptr = self.inner_mut().as_mut_ptr();
+            let last = self.capacity() - 1;
+            core::ptr::swap(ptr.add(index), ptr.add(last));
             Some(self.pop_unchecked())
         }
     }
 }
 
-impl<T: Clone> Index<usize> for Array<T> {
-    type Output = T;
+macro_rules! array_impl {
+    ($($t:ty | $name:ident),+) => {
+        $(
+            impl<T, const SIZE: usize> FxArray<T, SIZE> for $t {
+                fn new() -> Self {
+                    let inner = [const { MaybeUninit::uninit() }; SIZE];
+                    let capacity = 0;
+                    Self { inner, capacity }
+                }
 
-    fn index(&self, index: usize) -> &Self::Output {
-        assert!(index < self.len());
-        unsafe { self.inner.get_unchecked(index).assume_init_ref() }
-    }
+                fn capacity(&self) -> &usize {
+                    &self.capacity
+                }
+
+                fn capacity_mut(&mut self) -> &mut usize {
+                    &mut self.capacity
+                }
+
+                fn inner_mut(&mut self) -> &mut [MaybeUninit<T>] {
+                    &mut self.inner
+                }
+
+                fn get_inner(&self) -> &[MaybeUninit<T>] {
+                    &self.inner
+                }
+
+            }
+
+            impl<T, const SIZE: usize> Index<usize> for $t {
+                type Output = T;
+
+                fn index(&self, index: usize) -> &Self::Output {
+                    assert!(index < self.len());
+                    unsafe { self.inner.get_unchecked(index).assume_init_ref() }
+                }
+            }
+
+            impl<T, const SIZE: usize> IndexMut<usize> for $t {
+                fn index_mut(&mut self, index: usize) -> &mut Self::Output {
+                    assert!(index < self.len());
+                    unsafe { self.inner.get_unchecked_mut(index).assume_init_mut() }
+                }
+            }
+
+            impl<T, const SIZE: usize> Deref for $t {
+                type Target = [T];
+
+                fn deref(&self) -> &Self::Target {
+                    self.get_slice()
+                }
+            }
+
+            impl<T, const SIZE: usize> DerefMut for $t {
+                fn deref_mut(&mut self) -> &mut Self::Target {
+                    self.get_mut_slice()
+                }
+            }
+
+            impl<T, const SIZE: usize> TryFrom<$t> for [T; SIZE] {
+                type Error = Error;
+
+                fn try_from(value: $t) -> Result<Self, Self::Error> {
+                    if value.capacity < SIZE {
+                        return Err(Error::NotInitialized);
+                    }
+
+                    unsafe { Ok(value.inner.as_ptr().cast::<[T; SIZE]>().read()) }
+                }
+            }
+            impl<T: Hash, const SIZE: usize> Hash for $t {
+                fn hash<H: core::hash::Hasher>(&self, state: &mut H) {
+                    self.get_slice().hash(state);
+                }
+            }
+
+            impl<T: PartialEq, const SIZE: usize> PartialEq for $t {
+                fn eq(&self, other: &Self) -> bool {
+                    self.get_slice() == other.get_slice() && self.capacity == other.capacity
+                }
+            }
+
+            impl<T: PartialEq + Eq, const SIZE: usize> Eq for $t {}
+
+            #[cfg(feature = "serde")]
+            pub mod $name{
+                #[allow(unused)]
+                use super::{Array, FxArray, HArray};
+                use core::{fmt, marker::PhantomData};
+                use serde::{
+                    de::{Deserialize, Deserializer, SeqAccess, Visitor},
+                    ser::Serialize,
+                };
+
+                impl<const SIZE: usize, T: Clone + Serialize> Serialize for $t {
+                    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+                    where
+                        S: serde::Serializer,
+                    {
+                        self.get_slice().serialize(serializer)
+                    }
+                }
+
+                impl<'de, T, const SIZE: usize> Deserialize<'de> for $t
+                where
+                    T: Deserialize<'de>,
+                {
+                    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+                    where
+                        D: Deserializer<'de>,
+                    {
+                        deserializer.deserialize_seq(ArrayVisitor(PhantomData))
+                    }
+                }
+
+                struct ArrayVisitor<T, const SIZE: usize>(PhantomData<T>);
+
+                impl<'de, T, const SIZE: usize> Visitor<'de> for ArrayVisitor<T, SIZE>
+                where
+                    T: Deserialize<'de>,
+                {
+                    type Value = $t;
+
+                    fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+                        write!(formatter, "a sequence with at most {} elements", SIZE)
+                    }
+
+                    fn visit_seq<A>(self, mut seq: A) -> Result<Self::Value, A::Error>
+                    where
+                        A: SeqAccess<'de>,
+                    {
+                        let mut array = <$t as FxArray<T, SIZE>>::new();
+                        while let Some(elem) = seq.next_element()? {
+                            array
+                                .push(elem)
+                                .map_err(|_| serde::de::Error::custom("Buffer is too small"))?;
+                        }
+                        Ok(array)
+                    }
+                }
+            }
+        )+
+    };
 }
 
-impl<T: Clone> IndexMut<usize> for Array<T> {
-    fn index_mut(&mut self, index: usize) -> &mut Self::Output {
-        assert!(index < self.len());
-        unsafe { self.inner.get_unchecked_mut(index).assume_init_mut() }
-    }
-}
-
-impl<T: Clone, const SIZE: usize> Deref for Array<T, SIZE> {
-    type Target = [T];
-
-    fn deref(&self) -> &Self::Target {
-        self.get_slice()
-    }
-}
-
-impl<T: Clone, const SIZE: usize> DerefMut for Array<T, SIZE> {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        self.get_mut_slice()
-    }
-}
-
-impl<T: Clone, const SIZE: usize> TryFrom<Array<T, SIZE>> for [T; SIZE] {
-    type Error = Error;
-
-    fn try_from(value: Array<T, SIZE>) -> Result<Self, Self::Error> {
-        if value.capacity < SIZE {
-            return Err(Error::NotInitialized);
+impl<T, const SIZE: usize> From<Array<T, SIZE>> for HArray<T, SIZE> {
+    fn from(value: Array<T, SIZE>) -> Self {
+        HArray {
+            inner: value.inner,
+            capacity: value.capacity,
         }
-
-        unsafe { Ok(value.inner.as_ptr().cast::<[T; SIZE]>().read()) }
     }
-}
+} 
+
+array_impl!(HArray<T, SIZE> | h_array_serde, Array<T, SIZE> | array_serde);
 
 #[derive(Debug)]
 pub enum Error {
@@ -333,68 +486,10 @@ impl Display for Error {
 
 impl core::error::Error for Error {}
 
-#[cfg(feature = "serde")]
-pub mod serde_integration {
-    use super::Array;
-    use core::{fmt, marker::PhantomData};
-    use serde::{
-        de::{Deserialize, Deserializer, SeqAccess, Visitor},
-        ser::Serialize,
-    };
-
-    impl<const SIZE: usize, T: Clone + Serialize> Serialize for Array<T, SIZE> {
-        fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
-        where
-            S: serde::Serializer,
-        {
-            self.get_slice().serialize(serializer)
-        }
-    }
-
-    impl<'de, T, const SIZE: usize> Deserialize<'de> for Array<T, SIZE>
-    where
-        T: Deserialize<'de> + Clone,
-    {
-        fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-        where
-            D: Deserializer<'de>,
-        {
-            deserializer.deserialize_seq(ArrayVisitor(PhantomData))
-        }
-    }
-
-    struct ArrayVisitor<T, const SIZE: usize>(PhantomData<T>);
-
-    impl<'de, T, const SIZE: usize> Visitor<'de> for ArrayVisitor<T, SIZE>
-    where
-        T: Deserialize<'de> + Clone,
-    {
-        type Value = Array<T, SIZE>;
-
-        fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
-            write!(formatter, "a sequence with at most {} elements", SIZE)
-        }
-
-        fn visit_seq<A>(self, mut seq: A) -> Result<Self::Value, A::Error>
-        where
-            A: SeqAccess<'de>,
-        {
-            let mut array = Array::new();
-            while let Some(elem) = seq.next_element()? {
-                array
-                    .push(elem)
-                    .map_err(|_| serde::de::Error::custom("Buffer is too small"))?;
-            }
-            Ok(array)
-        }
-    }
-}
-
 #[cfg(test)]
 pub mod test {
     use super::*;
     extern crate alloc;
-    use alloc::string::String;
 
     #[test]
     fn room_left() {
@@ -486,8 +581,9 @@ pub mod test {
 
     #[test]
     pub fn clone_from_slice() {
+        use alloc::string::String;
         let src = &[String::new(), String::new()];
-        let mut array: Array<String, 2> = Array::new();
+        let mut array: HArray<String, 2> = HArray::new();
         array.clone_from_slice(src);
         assert_eq!(array.get_slice(), src);
     }
