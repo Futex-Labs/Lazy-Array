@@ -1,6 +1,6 @@
 [package]
 name = "fx_array"
-version = "0.1.1"
+version = "0.2.0"
 edition = "2024"
 description = "A stack buffer that can be lazily initialized."
 authors = ["Futex Labs <opensource@futexlabs.io>"]
@@ -9,7 +9,7 @@ readme = "README.md"
 repository = "https://github.com/Futex-Labs/Lazy-Array"
 
 [dependencies]
-serde = { version = "1.0.229", optional = true, default-features = false }
+serde = { version = "1.0.157", optional = true, default-features = false }
 
 [dev-dependencies]
-serde_json = "1.0.151"
+serde_json = "1.0.157"
