@@ -3,7 +3,8 @@
 Initializing a large stack allocation can be costly or just inconvenient. FxArray allows 
 a stack allocated buffer to be lazily initialized. FxArray is particularly useful if you 
 want similar ergonomics to alloc::vec::Vec without allocating memory on the heap. This crate 
-has no dependencies, not even the standard library.
+has no dependencies, not even the standard library. Array<T, SIZE> only supports types that implement 
+the Copy trait. If your time is heap allocates and or has a drop destructor, use HArray<T, SIZE> instead.
 
   ```rust
   use fx_array::{Array, array};
@@ -29,6 +30,9 @@ has no dependencies, not even the standard library.
   // of the array as it cannot be inferred from usage.
   let example: Array<_, 10> = array![1, 2, 3];
 
+  /// Use HArray if your type does not implement Copy
+  let example2: HArray<String, 3> = h_array![String::new(), String::new(), String::new()];
+
   ```
 
 # Feature Flags
@@ -36,5 +40,5 @@ has no dependencies, not even the standard library.
 This crate optionally supports serde for serialization and deserialization.
 
 ```toml
-fx_array = { version = "0.1.0", features = ["serde"] }
+fx_array = { version = "0.2.0", features = ["serde"] }
 ```
